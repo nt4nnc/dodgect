@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DodgeCt</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            color: #fff;
+            font-family: sans-serif;
+            overflow: hidden;
+            touch-action: none; /* Prevents mobile scrolling/zooming while playing */
+            user-select: none;
+        }
+
+        canvas {
+            display: block;
+            background: #050505;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.05);
+        }
+
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 18px;
+            pointer-events: none; /* Let clicks pass through to canvas */
+            text-shadow: 2px 2px 4px #000;
+        }
+
+        #screen-msg {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            font-size: 24px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #444;
+            max-width: 80%;
+        }
+
+        button {
+            background: #ff3366;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 18px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 15px;
+        }
+
+        button:active {
+            background: #cc0033;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        Score: <span id="score-val">0</span><br>
+        Pattern: <span id="pattern-val">Warmup</span>
+    </div>
+
+    <div id="screen-msg">
+        <h2>DodgeCt</h2>
+        <p>Made by nt4c; special thanks to: jero (also sorry, but score works only on mobile, dunno how to fix that :_)</p>
+        <button id="start-btn">Play Game</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreVal = document.getElementById('score-val');
+        const patternVal = document.getElementById('pattern-val');
+        const screenMsg = document.getElementById('screen-msg');
+        const startBtn = document.getElementById('start-btn');
+
+        // Game State
+        let gameRunning = false;
+        let score = 0;
+        let bullets = [];
+        let particles = [];
+        let lastTime = 0;
+        
+        // Player setup (Hitbox is intentionally small for bullet hell precision)
+        const player = {
+            x: 0,
+            y: 0,
+            radius: 4, // Visual size
+            hitboxRadius: 2.5 // actual collision size
+        };
+
+        // Pattern Management
+        let patternTimer = 0;
+        let currentPattern = 0;
+        const patterns = ['Ring Burst', 'Spiral Storm', 'Rain Fall', 'Crossfire', 'Chaotic Chaos'];
+
+        // Handle resizing
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (!gameRunning) {
+                player.x = canvas.width / 2;
+                player.y = canvas.height * 0.75;
+            }
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Control Inputs (Mouse + Touch)
+        function updatePlayerPos(clientX, clientY) {
+            // Smoothly move player toward cursor/finger, or snap directly. 
+            // Snapping directly feels best for high speed bullet hell.
+            player.x = clientX;
+            player.y = clientY;
+
+            // Keep player inside bounds
+            if (player.x < 0) player.x = 0;
+            if (player.x > canvas.width) player.x = canvas.width;
+            if (player.y < 0) player.y = 0;
+            if (player.y > canvas.height) player.y = canvas.height;
+        }
+
+        // Mouse Listeners
+        window.addEventListener('mousemove', (e) => {
+            if (gameRunning) updatePlayerPos(e.clientX, e.clientY);
+        });
+
+        // Touch Listeners (Mobile support)
+        window.addEventListener('touchstart', (e) => {
+            if (gameRunning && e.touches.length > 0) {
+                updatePlayerPos(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', (e) => {
+            if (gameRunning && e.touches.length > 0) {
+                e.preventDefault(); // Stop mobile scrolling behavior
+                updatePlayerPos(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+
+
+        // Bullet Factory
+        function createBullet(x, y, vx, vy, radius, color) {
+            return { x, y, vx, vy, radius, color };
+        }
+
+        // Generate Random Bullet Patterns
+        function spawnBullets(deltaTime) {
+            patternTimer += deltaTime;
+
+            // Change pattern every 7 seconds
+            if (patternTimer > 7) {
+                patternTimer = 0;
+                currentPattern = Math.floor(Math.random() * patterns.length);
+                patternVal.innerText = patterns[currentPattern];
+            }
+
+            // High frequency tick for spawning bullets
+            // Using Math.random thresholds scaled by deltaTime
+            const spawnChance = deltaTime * 60; // normalized around 60fps
+
+            switch(patterns[currentPattern]) {
+                case 'Ring Burst':
+                    if (Math.random() < 0.08 * spawnChance) {
+                        const count = 12 + Math.floor(Math.random() * 8);
+                        const cx = Math.random() * canvas.width;
+                        const cy = Math.random() * (canvas.height * 0.3);
+                        const speed = 2 + Math.random() * 3;
+                        for(let i=0; i<count; i++) {
+                            const angle = (i / count) * Math.PI * 2;
+                            bullets.push(createBullet(cx, cy, Math.cos(angle)*speed, Math.sin(angle)*speed, 5, '#ff3366'));
+                        }
+                    }
+                    break;
+
+                case 'Spiral Storm':
+                    if (Math.random() < 0.4 * spawnChance) {
+                        const timeFactor = Date.now() * 0.005;
+                        const cx = canvas.width / 2;
+                        const cy = canvas.height * 0.25;
+                        const speed = 4;
+                        // Dual spiral
+                        bullets.push(createBullet(cx, cy, Math.cos(timeFactor)*speed, Math.sin(timeFactor)*speed, 4, '#33ffff'));
+                        bullets.push(createBullet(cx, cy, Math.cos(timeFactor + Math.PI)*speed, Math.sin(timeFactor + Math.PI)*speed, 4, '#33ffff'));
+                    }
+                    break;
+
+                case 'Rain Fall':
+                    if (Math.random() < 0.5 * spawnChance) {
+                        const bx = Math.random() * canvas.width;
+                        const by = -10;
+                        const bvx = (Math.random() - 0.5) * 2;
+                        const bvy = 4 + Math.random() * 5;
+                        bullets.push(createBullet(bx, by, bvx, bvy, 6, '#ffff33'));
+                    }
+                    break;
+
+                case 'Crossfire':
+                    // Sides shooting inwards
+                    if (Math.random() < 0.2 * spawnChance) {
+                        // Left wall
+                        bullets.push(createBullet(0, Math.random()*canvas.height, 3 + Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
+                        // Right wall
+                        bullets.push(createBullet(canvas.width, Math.random()*canvas.height, -3 - Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
+                    }
+                    break;
+
+                case 'Chaotic Chaos':
+                    if (Math.random() < 0.3 * spawnChance) {
+                        // Random edges exploding towards player position
+                        const edges = [
+                            {x: Math.random()*canvas.width, y: 0},
+                            {x: Math.random()*canvas.width, y: canvas.height},
+                            {x: 0, y: Math.random()*canvas.height},
+                            {x: canvas.width, y: Math.random()*canvas.height}
+                        ];
+                        const start = edges[Math.floor(Math.random()*4)];
+                        const angle = Math.atan2(player.y - start.y, player.x - start.x) + (Math.random() - 0.5) * 0.5;
+                        const speed = 3 + Math.random() * 4;
+                        bullets.push(createBullet(start.x, start.y, Math.cos(angle)*speed, Math.sin(angle)*speed, 5, '#9933ff'));
+                    }
+                    break;
+            }
+        }
+
+        // Particle explosion helper
+        function createExplosion(x, y) {
+            for(let i=0; i<30; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    radius: Math.random() * 4 + 1,
+                    alpha: 1
+                });
+            }
+        }
+
+        // Main Loop
+        function gameLoop(timestamp) {
+            if (!gameRunning) return;
+
+            // Calculate Delta Time
+            if (!lastTime) lastTime = timestamp;
+            const deltaTime = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+
+            // Clear Screen
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.3)'; // Slight trail effect
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Increment Score
+            score += Math.floor(deltaTime * 100);
+            scoreVal.innerText = score;
+
+            // Spawn Logic
+            spawnBullets(deltaTime);
+
+            // Update & Draw Particles
+            for(let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.alpha -= 0.02;
+                if(p.alpha <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+                ctx.fillStyle = `rgba(0, 150, 255, ${p.alpha})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2);
+                ctx.fill();
+            }
+
+            // Update & Draw Bullets
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                let b = bullets[i];
+                b.x += b.vx * (deltaTime * 60);
+                b.y += b.vy * (deltaTime * 60);
+
+                // Draw Bullet Core
+                ctx.fillStyle = b.color;
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Draw Bullet Glow
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Check out of bounds
+                if (b.x < -20 || b.x > canvas.width + 20 || b.y < -20 || b.y > canvas.height + 20) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+
+                // Collision Detection (Circle vs Circle)
+                const dx = b.x - player.x;
+                const dy = b.y - player.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance < player.hitboxRadius + (b.radius * 0.6)) {
+                    gameOver();
+                }
+            }
+
+            // Draw Player Core
+            ctx.fillStyle = '#00ffff';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Draw Player Hitbox indicator (A tiny white dot inside)
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.hitboxRadius, 0, Math.PI * 2);
+            ctx.fill();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            createExplosion(player.x, player.y);
+            
+            // Draw explosion frame before stopping
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for(let p of particles) {
+                ctx.fillStyle = `rgba(0, 255, 255, ${p.alpha})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2);
+                ctx.fill();
+            }
+
+            screenMsg.innerHTML = `<h2>Game Over</h2><p>Your Final Score: ${score}</p><button id="start-btn" onclick="startGame()">Try Again</button>`;
+            screenMsg.style.display = 'block';
+        }
+
+        function startGame() {
+            score = 0;
+            bullets = [];
+            particles = [];
+            patternTimer = 0;
+            currentPattern = 0;
+            patternVal.innerText = 'Starting...';
+            scoreVal.innerText = '0';
+            screenMsg.style.display = 'none';
+            
+            // Set initial position based on viewport center
+            player.x = canvas.width / 2;
+            player.y = canvas.height * 0.75;
+            
+            lastTime = 0;
+            gameRunning = true;
+            requestAnimationFrame(gameLoop);
+        }
+
+        startBtn.addEventListener('click', startGame);
+    </script>
+</body>
+</html>
