@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>DodgeCt</title>
     <style>
+        * { box-sizing: border-box; }
         body {
             margin: 0;
             padding: 0;
@@ -12,14 +13,13 @@
             color: #fff;
             font-family: sans-serif;
             overflow: hidden;
-            touch-action: none; /* Prevents mobile scrolling/zooming while playing */
+            touch-action: none;
             user-select: none;
         }
 
         canvas {
             display: block;
             background: #050505;
-            box-shadow: 0 0 20px rgba(255, 255, 255, 0.05);
         }
 
         #ui {
@@ -27,7 +27,7 @@
             top: 10px;
             left: 10px;
             font-size: 18px;
-            pointer-events: none; /* Let clicks pass through to canvas */
+            pointer-events: none;
             text-shadow: 2px 2px 4px #000;
         }
 
@@ -38,11 +38,33 @@
             transform: translate(-50%, -50%);
             text-align: center;
             font-size: 24px;
-            background: rgba(0, 0, 0, 0.8);
-            padding: 20px;
-            border-radius: 10px;
-            border: 1px solid #444;
-            max-width: 80%;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 28px 32px;
+            border-radius: 12px;
+            border: 1px solid #333;
+            max-width: 85%;
+            min-width: 280px;
+        }
+
+        #screen-msg h2 {
+            margin: 0 0 10px;
+            font-size: 28px;
+            color: #00ffff;
+            text-shadow: 0 0 12px #00ffff88;
+        }
+
+        #screen-msg p {
+            font-size: 15px;
+            color: #aaa;
+            margin: 0 0 16px;
+        }
+
+        .btn-row {
+            display: flex;
+            gap: 12px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-top: 4px;
         }
 
         button {
@@ -50,15 +72,20 @@
             color: white;
             border: none;
             padding: 12px 24px;
-            font-size: 18px;
-            border-radius: 5px;
+            font-size: 17px;
+            border-radius: 6px;
             cursor: pointer;
-            margin-top: 15px;
+            transition: background 0.15s;
         }
 
-        button:active {
-            background: #cc0033;
+        button:hover { background: #e0254f; }
+        button:active { background: #b0002a; }
+
+        .btn-discord {
+            background: #5865F2;
         }
+        .btn-discord:hover { background: #4752c4; }
+        .btn-discord:active { background: #3640a0; }
     </style>
 </head>
 <body>
@@ -68,10 +95,13 @@
         Pattern: <span id="pattern-val">Warmup</span>
     </div>
 
-    <div id="screen-msg">
+    <div id="screen-msg" id="menu">
         <h2>DodgeCt</h2>
-        <p>Made by nt4c; special thanks to: jero (also sorry, but score works only on mobile, dunno how to fix that :_)</p>
-        <button id="start-btn">Play Game</button>
+        <p>Made by nt4c &nbsp;·&nbsp; special thanks to jero</p>
+        <div class="btn-row">
+            <button id="start-btn">Play Game</button>
+            <button class="btn-discord" onclick="window.open('https://discord.gg/GjDyYP2SYC','_blank')">Discord</button>
+        </div>
     </div>
 
     <canvas id="gameCanvas"></canvas>
@@ -84,31 +114,32 @@
         const screenMsg = document.getElementById('screen-msg');
         const startBtn = document.getElementById('start-btn');
 
-        // Game State
         let gameRunning = false;
         let score = 0;
+        let scoreAccum = 0; // accumulate fractional score properly
         let bullets = [];
         let particles = [];
         let lastTime = 0;
-        
-        // Player setup (Hitbox is intentionally small for bullet hell precision)
+
+        // Player — hitbox intentionally tiny for bullet-hell feel
         const player = {
             x: 0,
             y: 0,
-            radius: 4, // Visual size
-            hitboxRadius: 2.5 // actual collision size
+            radius: 4,
+            hitboxRadius: 2.5,
+            // track if mouse has ever moved on PC so we can place it properly
+            initialized: false
         };
 
-        // Pattern Management
         let patternTimer = 0;
         let currentPattern = 0;
         const patterns = ['Ring Burst', 'Spiral Storm', 'Rain Fall', 'Crossfire', 'Chaotic Chaos'];
 
-        // Handle resizing
+        // ---- Canvas resize ----
         function resizeCanvas() {
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
-            if (!gameRunning) {
+            if (!gameRunning || !player.initialized) {
                 player.x = canvas.width / 2;
                 player.y = canvas.height * 0.75;
             }
@@ -116,68 +147,53 @@
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
 
-        // Control Inputs (Mouse + Touch)
+        // ---- Input ----
         function updatePlayerPos(clientX, clientY) {
-            // Smoothly move player toward cursor/finger, or snap directly. 
-            // Snapping directly feels best for high speed bullet hell.
-            player.x = clientX;
-            player.y = clientY;
-
-            // Keep player inside bounds
-            if (player.x < 0) player.x = 0;
-            if (player.x > canvas.width) player.x = canvas.width;
-            if (player.y < 0) player.y = 0;
-            if (player.y > canvas.height) player.y = canvas.height;
+            player.initialized = true;
+            player.x = Math.max(0, Math.min(canvas.width,  clientX));
+            player.y = Math.max(0, Math.min(canvas.height, clientY));
         }
 
-        // Mouse Listeners
         window.addEventListener('mousemove', (e) => {
             if (gameRunning) updatePlayerPos(e.clientX, e.clientY);
         });
 
-        // Touch Listeners (Mobile support)
         window.addEventListener('touchstart', (e) => {
-            if (gameRunning && e.touches.length > 0) {
+            if (gameRunning && e.touches.length > 0)
                 updatePlayerPos(e.touches[0].clientX, e.touches[0].clientY);
-            }
         }, { passive: false });
 
         window.addEventListener('touchmove', (e) => {
             if (gameRunning && e.touches.length > 0) {
-                e.preventDefault(); // Stop mobile scrolling behavior
+                e.preventDefault();
                 updatePlayerPos(e.touches[0].clientX, e.touches[0].clientY);
             }
         }, { passive: false });
 
-
-        // Bullet Factory
+        // ---- Bullet factory ----
         function createBullet(x, y, vx, vy, radius, color) {
             return { x, y, vx, vy, radius, color };
         }
 
-        // Generate Random Bullet Patterns
+        // ---- Spawn patterns ----
         function spawnBullets(deltaTime) {
             patternTimer += deltaTime;
-
-            // Change pattern every 7 seconds
             if (patternTimer > 7) {
                 patternTimer = 0;
                 currentPattern = Math.floor(Math.random() * patterns.length);
                 patternVal.innerText = patterns[currentPattern];
             }
 
-            // High frequency tick for spawning bullets
-            // Using Math.random thresholds scaled by deltaTime
-            const spawnChance = deltaTime * 60; // normalized around 60fps
+            const s = deltaTime * 60; // normalise to ~60fps ticks
 
-            switch(patterns[currentPattern]) {
+            switch (patterns[currentPattern]) {
                 case 'Ring Burst':
-                    if (Math.random() < 0.08 * spawnChance) {
+                    if (Math.random() < 0.08 * s) {
                         const count = 12 + Math.floor(Math.random() * 8);
                         const cx = Math.random() * canvas.width;
                         const cy = Math.random() * (canvas.height * 0.3);
                         const speed = 2 + Math.random() * 3;
-                        for(let i=0; i<count; i++) {
+                        for (let i = 0; i < count; i++) {
                             const angle = (i / count) * Math.PI * 2;
                             bullets.push(createBullet(cx, cy, Math.cos(angle)*speed, Math.sin(angle)*speed, 5, '#ff3366'));
                         }
@@ -185,40 +201,33 @@
                     break;
 
                 case 'Spiral Storm':
-                    if (Math.random() < 0.4 * spawnChance) {
-                        const timeFactor = Date.now() * 0.005;
-                        const cx = canvas.width / 2;
-                        const cy = canvas.height * 0.25;
-                        const speed = 4;
-                        // Dual spiral
-                        bullets.push(createBullet(cx, cy, Math.cos(timeFactor)*speed, Math.sin(timeFactor)*speed, 4, '#33ffff'));
-                        bullets.push(createBullet(cx, cy, Math.cos(timeFactor + Math.PI)*speed, Math.sin(timeFactor + Math.PI)*speed, 4, '#33ffff'));
+                    if (Math.random() < 0.4 * s) {
+                        const t = Date.now() * 0.005;
+                        const cx = canvas.width / 2, cy = canvas.height * 0.25, sp = 4;
+                        bullets.push(createBullet(cx, cy, Math.cos(t)*sp, Math.sin(t)*sp, 4, '#33ffff'));
+                        bullets.push(createBullet(cx, cy, Math.cos(t+Math.PI)*sp, Math.sin(t+Math.PI)*sp, 4, '#33ffff'));
                     }
                     break;
 
                 case 'Rain Fall':
-                    if (Math.random() < 0.5 * spawnChance) {
-                        const bx = Math.random() * canvas.width;
-                        const by = -10;
-                        const bvx = (Math.random() - 0.5) * 2;
-                        const bvy = 4 + Math.random() * 5;
-                        bullets.push(createBullet(bx, by, bvx, bvy, 6, '#ffff33'));
+                    if (Math.random() < 0.5 * s) {
+                        bullets.push(createBullet(
+                            Math.random() * canvas.width, -10,
+                            (Math.random()-0.5)*2, 4 + Math.random()*5,
+                            6, '#ffff33'
+                        ));
                     }
                     break;
 
                 case 'Crossfire':
-                    // Sides shooting inwards
-                    if (Math.random() < 0.2 * spawnChance) {
-                        // Left wall
-                        bullets.push(createBullet(0, Math.random()*canvas.height, 3 + Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
-                        // Right wall
-                        bullets.push(createBullet(canvas.width, Math.random()*canvas.height, -3 - Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
+                    if (Math.random() < 0.2 * s) {
+                        bullets.push(createBullet(0, Math.random()*canvas.height, 3+Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
+                        bullets.push(createBullet(canvas.width, Math.random()*canvas.height, -3-Math.random()*3, (Math.random()-0.5)*2, 5, '#ff9933'));
                     }
                     break;
 
                 case 'Chaotic Chaos':
-                    if (Math.random() < 0.3 * spawnChance) {
-                        // Random edges exploding towards player position
+                    if (Math.random() < 0.3 * s) {
                         const edges = [
                             {x: Math.random()*canvas.width, y: 0},
                             {x: Math.random()*canvas.width, y: canvas.height},
@@ -226,104 +235,126 @@
                             {x: canvas.width, y: Math.random()*canvas.height}
                         ];
                         const start = edges[Math.floor(Math.random()*4)];
-                        const angle = Math.atan2(player.y - start.y, player.x - start.x) + (Math.random() - 0.5) * 0.5;
-                        const speed = 3 + Math.random() * 4;
+                        const angle = Math.atan2(player.y-start.y, player.x-start.x) + (Math.random()-0.5)*0.5;
+                        const speed = 3 + Math.random()*4;
                         bullets.push(createBullet(start.x, start.y, Math.cos(angle)*speed, Math.sin(angle)*speed, 5, '#9933ff'));
                     }
                     break;
             }
         }
 
-        // Particle explosion helper
+        // ---- Particle explosion ----
         function createExplosion(x, y) {
-            for(let i=0; i<30; i++) {
+            for (let i = 0; i < 48; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 8 + 1;
                 particles.push({
                     x, y,
-                    vx: (Math.random() - 0.5) * 10,
-                    vy: (Math.random() - 0.5) * 10,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
                     radius: Math.random() * 4 + 1,
-                    alpha: 1
+                    alpha: 1,
+                    // mix cyan and magenta for the explosion
+                    hue: Math.random() < 0.5 ? 180 : 300
                 });
             }
         }
 
-        // Main Loop
+        // ---- Main loop ----
         function gameLoop(timestamp) {
             if (!gameRunning) return;
 
-            // Calculate Delta Time
             if (!lastTime) lastTime = timestamp;
-            const deltaTime = (timestamp - lastTime) / 1000;
+            const deltaTime = Math.min((timestamp - lastTime) / 1000, 0.1); // cap delta to avoid huge jumps
             lastTime = timestamp;
 
-            // Clear Screen
-            ctx.fillStyle = 'rgba(5, 5, 5, 0.3)'; // Slight trail effect
+            // Motion-blur trail (dark semi-transparent fill each frame)
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.35)';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // Increment Score
-            score += Math.floor(deltaTime * 100);
-            scoreVal.innerText = score;
+            // Score — accumulate properly so PC gets the same ticks as mobile
+            scoreAccum += deltaTime * 100;
+            const gained = Math.floor(scoreAccum);
+            if (gained > 0) {
+                score += gained;
+                scoreAccum -= gained;
+                scoreVal.innerText = score;
+            }
 
-            // Spawn Logic
             spawnBullets(deltaTime);
 
-            // Update & Draw Particles
-            for(let i = particles.length - 1; i >= 0; i--) {
-                let p = particles[i];
+            // Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
                 p.x += p.vx;
                 p.y += p.vy;
-                p.alpha -= 0.02;
-                if(p.alpha <= 0) {
-                    particles.splice(i, 1);
-                    continue;
-                }
-                ctx.fillStyle = `rgba(0, 150, 255, ${p.alpha})`;
+                p.vx *= 0.95;
+                p.vy *= 0.95;
+                p.alpha -= 0.025;
+                if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+                ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${p.alpha})`;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2);
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
                 ctx.fill();
             }
 
-            // Update & Draw Bullets
+            // Bullets
             for (let i = bullets.length - 1; i >= 0; i--) {
-                let b = bullets[i];
+                const b = bullets[i];
                 b.x += b.vx * (deltaTime * 60);
                 b.y += b.vy * (deltaTime * 60);
 
-                // Draw Bullet Core
+                if (b.x < -20 || b.x > canvas.width+20 || b.y < -20 || b.y > canvas.height+20) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+
+                // Glow halo
+                const grd = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.radius * 2.5);
+                grd.addColorStop(0, b.color + 'cc');
+                grd.addColorStop(1, b.color + '00');
+                ctx.fillStyle = grd;
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius * 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Bullet core
                 ctx.fillStyle = b.color;
                 ctx.beginPath();
                 ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Draw Bullet Glow
-                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                // White hot center
+                ctx.fillStyle = 'rgba(255,255,255,0.6)';
                 ctx.beginPath();
-                ctx.arc(b.x, b.y, b.radius * 0.5, 0, Math.PI * 2);
+                ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Check out of bounds
-                if (b.x < -20 || b.x > canvas.width + 20 || b.y < -20 || b.y > canvas.height + 20) {
-                    bullets.splice(i, 1);
-                    continue;
-                }
-
-                // Collision Detection (Circle vs Circle)
+                // Collision
                 const dx = b.x - player.x;
                 const dy = b.y - player.y;
-                const distance = Math.sqrt(dx * dx + dy * dy);
-
-                if (distance < player.hitboxRadius + (b.radius * 0.6)) {
+                if (Math.sqrt(dx*dx + dy*dy) < player.hitboxRadius + b.radius * 0.6) {
                     gameOver();
+                    return;
                 }
             }
 
-            // Draw Player Core
+            // Player glow
+            const pg = ctx.createRadialGradient(player.x, player.y, 0, player.x, player.y, player.radius * 5);
+            pg.addColorStop(0, 'rgba(0,255,255,0.25)');
+            pg.addColorStop(1, 'rgba(0,255,255,0)');
+            ctx.fillStyle = pg;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius * 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Player body
             ctx.fillStyle = '#00ffff';
             ctx.beginPath();
             ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
             ctx.fill();
 
-            // Draw Player Hitbox indicator (A tiny white dot inside)
+            // Hitbox dot
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
             ctx.arc(player.x, player.y, player.hitboxRadius, 0, Math.PI * 2);
@@ -332,26 +363,35 @@
             requestAnimationFrame(gameLoop);
         }
 
+        // ---- Game over ----
         function gameOver() {
             gameRunning = false;
             createExplosion(player.x, player.y);
-            
-            // Draw explosion frame before stopping
+
+            // Flash one explosion frame
             ctx.fillStyle = '#050505';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            for(let p of particles) {
-                ctx.fillStyle = `rgba(0, 255, 255, ${p.alpha})`;
+            for (const p of particles) {
+                ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${p.alpha})`;
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2);
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
                 ctx.fill();
             }
 
-            screenMsg.innerHTML = `<h2>Game Over</h2><p>Your Final Score: ${score}</p><button id="start-btn" onclick="startGame()">Try Again</button>`;
+            screenMsg.innerHTML = `
+                <h2>Game Over</h2>
+                <p>Your Final Score: <strong style="color:#00ffff">${score}</strong></p>
+                <div class="btn-row">
+                    <button onclick="startGame()">Try Again</button>
+                    <button class="btn-discord" onclick="window.open('https://discord.gg/GjDyYP2SYC','_blank')">Discord</button>
+                </div>`;
             screenMsg.style.display = 'block';
         }
 
+        // ---- Start game ----
         function startGame() {
             score = 0;
+            scoreAccum = 0;
             bullets = [];
             particles = [];
             patternTimer = 0;
@@ -359,11 +399,11 @@
             patternVal.innerText = 'Starting...';
             scoreVal.innerText = '0';
             screenMsg.style.display = 'none';
-            
-            // Set initial position based on viewport center
+
             player.x = canvas.width / 2;
             player.y = canvas.height * 0.75;
-            
+            player.initialized = false;
+
             lastTime = 0;
             gameRunning = true;
             requestAnimationFrame(gameLoop);
